@@ -1,0 +1,2081 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Interactive daylight-readable fishing spot map for Cape Coral and Sanibel, FL with type filters, search, DMS/decimal coordinates, and Lowrance HDS-9 GPX export.">
+  <title>Cape Coral / Sanibel Fishing Spots</title>
+
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230B192C'/%3E%3Ccircle cx='16' cy='8' r='3' fill='none' stroke='%23FFFFFF' stroke-width='2.5'/%3E%3Cpath d='M16 11v14M10 15h12M9 18a7 7 0 0 0 14 0' fill='none' stroke='%23FFFFFF' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
+
+  <!-- Leaflet 1.9.4 (loaded non-blocking so UI always renders instantly, even offline) -->
+  <link id="leafletCss" rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" media="print" onload="this.media='all'">
+
+  <style>
+    :root {
+      /* High-contrast daylight marine palette */
+      --bg-page: #F1F5F9;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #E2E8F0;
+      --ink-primary: #0B192C;
+      --ink-secondary: #2C3E50;
+      --ink-muted: #475569;
+      --border-strong: #94A3B8;
+      --border-light: #CBD5E1;
+
+      /* Type colors (high contrast on white, WCAG AA+) */
+      --color-reef: #005F8C;
+      --color-reef-bg: #E0F2FE;
+      --color-marina: #C2410C;
+      --color-marina-bg: #FFEDD5;
+      --color-ramp: #15803D;
+      --color-ramp-bg: #DCFCE7;
+      --color-landmark: #1E293B;
+      --color-landmark-bg: #E2E8F0;
+
+      /* Actions */
+      --accent: #005F8C;
+      --accent-hover: #00476B;
+      --export-bg: #0F5132;
+      --export-hover: #0A3A24;
+
+      /* Layout */
+      --sidebar-width: 360px;
+      --topbar-height: 60px;
+      --radius: 10px;
+      --radius-sm: 8px;
+      --shadow-panel: 0 6px 24px rgba(11, 25, 44, 0.16);
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      color: var(--ink-primary);
+      background: var(--bg-page);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* App Shell */
+    .app-shell {
+      display: flex;
+      height: 100vh;
+      height: 100dvh;
+      width: 100%;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: var(--sidebar-width);
+      flex-shrink: 0;
+      background: var(--bg-surface);
+      border-right: 2px solid var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      z-index: 1000;
+    }
+
+    .sidebar-header {
+      padding: 16px 16px 14px;
+      border-bottom: 2px solid var(--border-light);
+      background: var(--bg-surface);
+    }
+
+    .brand-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      background: var(--ink-primary);
+      color: #FFFFFF;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.125rem;
+      line-height: 1.15;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+    }
+
+    .subtitle {
+      margin: 2px 0 0;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .mobile-close-btn {
+      display: none;
+      width: 44px;
+      height: 44px;
+      border: 2px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .mobile-close-btn:hover {
+      background: var(--bg-subtle);
+    }
+
+    /* Controls inside sidebar */
+    .sidebar-controls {
+      padding: 14px 16px;
+      border-bottom: 2px solid var(--border-light);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: #F8FAFC;
+    }
+
+    .search-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 12px;
+      color: var(--ink-muted);
+      pointer-events: none;
+      display: flex;
+    }
+
+    .search-input {
+      width: 100%;
+      height: 46px;
+      padding: 0 40px 0 40px;
+      border: 2px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: 0.95rem;
+      font-weight: 600;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .search-input::-webkit-search-cancel-button,
+    .search-input::-webkit-search-decoration {
+      -webkit-appearance: none;
+      appearance: none;
+      display: none;
+    }
+
+    .search-input::placeholder {
+      color: #64748B;
+      font-weight: 500;
+    }
+
+    .search-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(0, 95, 140, 0.22);
+    }
+
+    .search-clear {
+      position: absolute;
+      right: 6px;
+      width: 34px;
+      height: 34px;
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      border-radius: 6px;
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .search-clear.visible {
+      display: inline-flex;
+    }
+
+    .search-clear:hover {
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+    }
+
+    .filter-label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-secondary);
+    }
+
+    .reset-link {
+      border: none;
+      background: transparent;
+      color: var(--accent);
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-decoration: underline;
+      cursor: pointer;
+      padding: 4px 2px;
+    }
+
+    .reset-link:hover {
+      color: var(--accent-hover);
+    }
+
+    .filter-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .filter-chip {
+      min-height: 44px;
+      padding: 6px 10px;
+      border: 2px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: 0.84rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    }
+
+    .filter-chip:hover {
+      background: var(--bg-subtle);
+    }
+
+    .filter-chip-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .chip-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 0 0 1.5px var(--ink-primary);
+    }
+
+    .chip-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .chip-count {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+      flex-shrink: 0;
+    }
+
+    /* Active filter chip states — bold solid sunlight-readable contrast */
+    .filter-chip[data-type="Artificial Reef"].active {
+      background: var(--color-reef);
+      border-color: var(--color-reef);
+      color: #FFFFFF;
+    }
+    .filter-chip[data-type="Marina"].active {
+      background: var(--color-marina);
+      border-color: var(--color-marina);
+      color: #FFFFFF;
+    }
+    .filter-chip[data-type="Ramp"].active {
+      background: var(--color-ramp);
+      border-color: var(--color-ramp);
+      color: #FFFFFF;
+    }
+    .filter-chip[data-type="Landmark"].active {
+      background: var(--color-landmark);
+      border-color: var(--color-landmark);
+      color: #FFFFFF;
+    }
+
+    .filter-chip.active .chip-dot {
+      border-color: #FFFFFF;
+      box-shadow: none;
+    }
+
+    .filter-chip.active .chip-count {
+      background: rgba(255, 255, 255, 0.24);
+      color: #FFFFFF;
+    }
+
+    /* Spot list */
+    .list-meta {
+      padding: 10px 16px;
+      border-bottom: 1.5px solid var(--border-light);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--ink-secondary);
+      background: var(--bg-surface);
+    }
+
+    .fit-btn {
+      border: 1.5px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .fit-btn:hover {
+      background: var(--bg-subtle);
+    }
+
+    .spot-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: #F1F5F9;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .spot-card {
+      width: 100%;
+      text-align: left;
+      background: var(--bg-surface);
+      border: 2px solid var(--border-light);
+      border-radius: var(--radius-sm);
+      padding: 11px 12px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+
+    .spot-card:hover {
+      border-color: var(--ink-primary);
+      background: #F8FAFC;
+    }
+
+    .spot-card.selected {
+      border-color: var(--ink-primary);
+      background: #EFF6FF;
+      box-shadow: inset 4px 0 0 var(--ink-primary);
+    }
+
+    .spot-card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .spot-card-name {
+      font-size: 0.94rem;
+      font-weight: 800;
+      color: var(--ink-primary);
+      line-height: 1.25;
+    }
+
+    .depth-pill {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .spot-card-sub {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .type-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      padding: 2px 7px;
+      border-radius: 5px;
+    }
+
+    .type-tag[data-type="Artificial Reef"] {
+      color: var(--color-reef);
+      background: var(--color-reef-bg);
+    }
+    .type-tag[data-type="Marina"] {
+      color: var(--color-marina);
+      background: var(--color-marina-bg);
+    }
+    .type-tag[data-type="Ramp"] {
+      color: var(--color-ramp);
+      background: var(--color-ramp-bg);
+    }
+    .type-tag[data-type="Landmark"] {
+      color: var(--color-landmark);
+      background: var(--color-landmark-bg);
+    }
+
+    .spot-card-coords {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 28px 16px;
+      background: var(--bg-surface);
+      border: 2px dashed var(--border-strong);
+      border-radius: var(--radius-sm);
+      color: var(--ink-secondary);
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+
+    /* Footer with GPX export + CSV upload */
+    .sidebar-footer {
+      padding: 12px 16px;
+      border-top: 2px solid var(--border-strong);
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-bottom: max(12px, env(safe-area-inset-bottom));
+    }
+
+    .export-btn {
+      width: 100%;
+      min-height: 48px;
+      border: 2px solid #08301D;
+      border-radius: var(--radius-sm);
+      background: var(--export-bg);
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 0.95rem;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+
+    .export-btn:hover:not(:disabled) {
+      background: var(--export-hover);
+    }
+
+    .export-btn:disabled {
+      background: #94A3B8;
+      border-color: #64748B;
+      color: #F8FAFC;
+      cursor: not-allowed;
+    }
+
+    .footer-hint-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .upload-csv-label {
+      color: var(--accent);
+      font-weight: 700;
+      text-decoration: underline;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .upload-csv-label:hover {
+      color: var(--accent-hover);
+    }
+
+    /* Map Container */
+    .map-stage {
+      flex: 1;
+      position: relative;
+      height: 100%;
+      min-width: 0;
+    }
+
+    #map {
+      width: 100%;
+      height: 100%;
+      background: #CFE3EE;
+    }
+
+    /* Mobile top bar (floating controls) */
+    .mobile-bar {
+      display: none;
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      z-index: 900;
+      gap: 8px;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .mobile-bar > * {
+      pointer-events: auto;
+    }
+
+    .mobile-toggle-btn {
+      min-height: 46px;
+      padding: 0 14px;
+      border: 2px solid var(--ink-primary);
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: var(--shadow-panel);
+      cursor: pointer;
+      flex: 1;
+      justify-content: space-between;
+    }
+
+    .mobile-export-fab {
+      min-height: 46px;
+      padding: 0 14px;
+      border: 2px solid #08301D;
+      border-radius: var(--radius-sm);
+      background: var(--export-bg);
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: var(--shadow-panel);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .mobile-export-fab:disabled {
+      background: #94A3B8;
+      border-color: #64748B;
+    }
+
+    /* Basemap floating control (bottom right) */
+    .layer-bar {
+      position: absolute;
+      bottom: max(20px, env(safe-area-inset-bottom));
+      right: 12px;
+      z-index: 850;
+      display: flex;
+      gap: 6px;
+      background: var(--bg-surface);
+      padding: 5px;
+      border: 2px solid var(--ink-primary);
+      border-radius: var(--radius-sm);
+      box-shadow: var(--shadow-panel);
+    }
+
+    .layer-btn {
+      min-height: 36px;
+      padding: 0 11px;
+      border: 1.5px solid transparent;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--ink-primary);
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 800;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .layer-btn:hover {
+      background: var(--bg-subtle);
+    }
+
+    .layer-btn.active {
+      background: var(--ink-primary);
+      color: #FFFFFF;
+    }
+
+    .backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(11, 25, 44, 0.45);
+      z-index: 950;
+    }
+
+    /* Custom Leaflet Markers */
+    .fishing-marker {
+      background: transparent;
+      border: none;
+    }
+
+    .pin-wrap {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 3px solid #FFFFFF;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45), 0 0 0 1.5px #0B192C;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFFFF;
+      transition: transform 0.14s ease;
+    }
+
+    .pin-wrap:hover,
+    .pin-wrap.active-pin {
+      transform: scale(1.22);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5), 0 0 0 2.5px #0B192C;
+    }
+
+    .pin-reef { background: var(--color-reef); }
+    .pin-marina { background: var(--color-marina); }
+    .pin-ramp { background: var(--color-ramp); }
+    .pin-landmark { background: var(--color-landmark); }
+
+    /* High-contrast Leaflet Popup */
+    .leaflet-popup-content-wrapper {
+      border-radius: 12px;
+      border: 2px solid var(--ink-primary);
+      box-shadow: 0 10px 28px rgba(11, 25, 44, 0.28);
+      padding: 0;
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+    }
+
+    .leaflet-popup-content {
+      margin: 0;
+      min-width: 268px;
+      max-width: 310px;
+    }
+
+    .leaflet-popup-tip {
+      border: 2px solid var(--ink-primary);
+    }
+
+    .leaflet-container a.leaflet-popup-close-button {
+      top: 8px;
+      right: 8px;
+      width: 32px;
+      height: 32px;
+      line-height: 30px;
+      font-size: 22px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      background: var(--bg-surface);
+      border: 1.5px solid var(--border-strong);
+      border-radius: 6px;
+    }
+
+    .leaflet-container a.leaflet-popup-close-button:hover {
+      background: var(--bg-subtle);
+      color: var(--ink-primary);
+    }
+
+    .popup-card {
+      padding: 14px 14px 12px;
+    }
+
+    .popup-header {
+      padding-right: 34px;
+      margin-bottom: 10px;
+    }
+
+    .popup-title {
+      margin: 6px 0 3px;
+      font-size: 1.05rem;
+      line-height: 1.2;
+      font-weight: 800;
+      color: var(--ink-primary);
+    }
+
+    .popup-area {
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--ink-secondary);
+    }
+
+    .popup-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 7px;
+      border-top: 1.5px solid var(--border-light);
+      border-bottom: 1.5px solid var(--border-light);
+      padding: 9px 0;
+      margin-bottom: 9px;
+    }
+
+    .popup-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .popup-label {
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+      flex-shrink: 0;
+    }
+
+    .popup-val {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--ink-primary);
+      text-align: right;
+    }
+
+    .popup-coord-block {
+      background: #F1F5F9;
+      border: 1.5px solid var(--border-light);
+      border-radius: 7px;
+      padding: 7px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .coord-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .coord-text {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: var(--ink-primary);
+      line-height: 1.25;
+    }
+
+    .copy-mini {
+      border: 1.5px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 0.7rem;
+      font-weight: 800;
+      padding: 3px 7px;
+      border-radius: 5px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .copy-mini:hover {
+      background: var(--ink-primary);
+      color: #FFFFFF;
+      border-color: var(--ink-primary);
+    }
+
+    .popup-notes {
+      font-size: 0.86rem;
+      line-height: 1.4;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      margin: 0;
+    }
+
+    /* High-contrast Leaflet controls */
+    .leaflet-control-zoom a {
+      width: 42px !important;
+      height: 42px !important;
+      line-height: 38px !important;
+      font-size: 20px !important;
+      font-weight: 800 !important;
+      color: var(--ink-primary) !important;
+      background: var(--bg-surface) !important;
+      border: 2px solid var(--ink-primary) !important;
+    }
+
+    .leaflet-control-zoom a:first-child {
+      border-bottom: 1px solid var(--border-strong) !important;
+    }
+
+    .leaflet-control-scale-line {
+      border: 2px solid var(--ink-primary);
+      border-top: none;
+      background: rgba(255, 255, 255, 0.92);
+      color: var(--ink-primary);
+      font-weight: 800;
+      font-size: 11px;
+    }
+
+    /* Toast Notification */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: var(--ink-primary);
+      color: #FFFFFF;
+      padding: 12px 18px;
+      border-radius: 8px;
+      border: 2px solid #FFFFFF;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      font-size: 0.9rem;
+      font-weight: 700;
+      z-index: 2000;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      max-width: calc(100vw - 32px);
+      text-align: center;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Offline coordinate plot fallback (renders immediately when offshore or CDN is blocked) */
+    .offline-chart {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background:
+        linear-gradient(to right, rgba(11, 25, 44, 0.08) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(11, 25, 44, 0.08) 1px, transparent 1px),
+        radial-gradient(circle at 72% 28%, #DCECF5 0%, #C6E0EE 58%, #B4D5E7 100%);
+      background-size: 64px 64px, 64px 64px, 100% 100%;
+      user-select: none;
+    }
+
+    .offline-banner {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 4;
+      background: rgba(255, 255, 255, 0.96);
+      border: 2px solid var(--ink-primary);
+      border-radius: var(--radius-sm);
+      padding: 8px 12px;
+      font-size: 0.78rem;
+      font-weight: 800;
+      color: var(--ink-primary);
+      box-shadow: var(--shadow-panel);
+      max-width: min(360px, calc(100% - 24px));
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .offline-badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--ink-primary);
+      color: #FFFFFF;
+      font-size: 0.68rem;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+
+    .offline-graticule-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    .offline-pin-btn {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      padding: 0;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      z-index: 5;
+    }
+
+    .offline-pin-btn:focus-visible {
+      outline: 3px solid var(--ink-primary);
+      outline-offset: 3px;
+      border-radius: 50%;
+    }
+
+    .offline-pin-label {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 50%;
+      transform: translateX(-50%);
+      white-space: nowrap;
+      font-size: 0.7rem;
+      font-weight: 800;
+      color: var(--ink-primary);
+      background: rgba(255, 255, 255, 0.94);
+      border: 1.5px solid var(--ink-primary);
+      border-radius: 4px;
+      padding: 1px 5px;
+      pointer-events: none;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
+    }
+
+    .offline-popup-panel {
+      position: absolute;
+      bottom: 68px;
+      left: 14px;
+      z-index: 12;
+      width: min(348px, calc(100% - 28px));
+      background: var(--bg-surface);
+      border: 2px solid var(--ink-primary);
+      border-radius: 12px;
+      box-shadow: 0 10px 28px rgba(11, 25, 44, 0.28);
+      display: none;
+    }
+
+    .offline-popup-panel.open {
+      display: block;
+    }
+
+    .offline-popup-close {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 32px;
+      height: 32px;
+      border: 1.5px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      border-radius: 6px;
+      font-size: 20px;
+      font-weight: 800;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .offline-popup-close:hover {
+      background: var(--bg-subtle);
+    }
+
+    .offline-compass {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.94);
+      border: 2px solid var(--ink-primary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.72rem;
+      font-weight: 800;
+      color: var(--ink-primary);
+      box-shadow: var(--shadow-panel);
+      z-index: 4;
+      pointer-events: none;
+    }
+
+    /* Responsive Mobile Layout */
+    @media (max-width: 820px) {
+      .sidebar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(92vw, 380px);
+        transform: translateX(-105%);
+        transition: transform 0.22s ease;
+        box-shadow: var(--shadow-panel);
+      }
+
+      .sidebar.open {
+        transform: translateX(0);
+      }
+
+      .backdrop.open {
+        display: block;
+      }
+
+      .mobile-close-btn {
+        display: inline-flex;
+      }
+
+      .mobile-bar {
+        display: flex;
+      }
+
+      .leaflet-top.leaflet-left {
+        top: 66px;
+      }
+
+      .layer-bar {
+        bottom: max(16px, env(safe-area-inset-bottom));
+        right: 10px;
+      }
+
+      .layer-btn {
+        font-size: 0.76rem;
+        padding: 0 9px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Backdrop for mobile drawer -->
+    <div id="backdrop" class="backdrop" aria-hidden="true"></div>
+
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Fishing spot filters and list">
+      <div class="sidebar-header">
+        <div class="brand-row">
+          <div class="brand-title">
+            <span class="brand-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="5" r="2.5"></circle>
+                <path d="M12 7.5V21"></path>
+                <path d="M6 12h12"></path>
+                <path d="M5 14a7 7 0 0 0 14 0"></path>
+              </svg>
+            </span>
+            <div>
+              <h1>Cape Coral / Sanibel</h1>
+              <p class="subtitle">Fishing Spots &amp; Waypoints</p>
+            </div>
+          </div>
+          <button id="closeSidebarBtn" class="mobile-close-btn" type="button" aria-label="Close sidebar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+              <path d="M18 6L6 18M6 6l12 12"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-controls">
+        <div class="search-wrap">
+          <span class="search-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7"></circle>
+              <path d="M21 21l-4.35-4.35"></path>
+            </svg>
+          </span>
+          <input
+            id="searchInput"
+            class="search-input"
+            type="search"
+            placeholder="Search spot, area, or notes..."
+            autocomplete="off"
+            aria-label="Search fishing spots"
+          >
+          <button id="clearSearchBtn" class="search-clear" type="button" aria-label="Clear search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+              <path d="M18 6L6 18M6 6l12 12"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div class="filter-label-row">
+          <span>Filter by Type</span>
+          <button id="resetFiltersBtn" class="reset-link" type="button">Show All</button>
+        </div>
+
+        <div id="filterGrid" class="filter-grid" role="group" aria-label="Spot type filters"></div>
+      </div>
+
+      <div class="list-meta">
+        <span id="visibleCountLabel">Loading spots...</span>
+        <button id="fitBoundsBtn" class="fit-btn" type="button">Fit All</button>
+      </div>
+
+      <div id="spotList" class="spot-list" role="list"></div>
+
+      <div class="sidebar-footer">
+        <button id="exportGpxBtn" class="export-btn" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span id="exportBtnText">Export to GPX</span>
+        </button>
+        <div class="footer-hint-row">
+          <span>Lowrance HDS-9 ready (.gpx 1.1)</span>
+          <label class="upload-csv-label" for="csvFileInput">
+            Load CSV
+            <input id="csvFileInput" type="file" accept=".csv,text/csv,text/plain" hidden>
+          </label>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Map Area -->
+    <main class="map-stage">
+      <div class="mobile-bar">
+        <button id="openSidebarBtn" class="mobile-toggle-btn" type="button" aria-label="Open filters and spots list">
+          <span style="display:inline-flex;align-items:center;gap:8px;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+              <path d="M3 6h18M3 12h18M3 18h18"></path>
+            </svg>
+            <span>Spots &amp; Filters</span>
+          </span>
+          <span id="mobileCountBadge" class="chip-count">0</span>
+        </button>
+        <button id="mobileExportBtn" class="mobile-export-fab" type="button" aria-label="Export visible waypoints to GPX">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          GPX
+        </button>
+      </div>
+
+      <div id="map" role="region" aria-label="Interactive Cape Coral and Sanibel fishing spot map"></div>
+
+      <div class="layer-bar" role="group" aria-label="Map style switcher">
+        <button class="layer-btn active" type="button" data-layer="chart">Street / Water</button>
+        <button class="layer-btn" type="button" data-layer="ocean">Nautical</button>
+        <button class="layer-btn" type="button" data-layer="sat">Satellite</button>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // Exact contents of spots.csv embedded as fallback so the app works
+      // offline, from file://, or inside a standalone HTML preview.
+      const FALLBACK_CSV = `name,area,type,depth_ft,lat,lon,notes
+Big Carlos Bridge Reef Main,Big Carlos Pass,Artificial Reef,25,26.380833,-81.962217,2400+ tons repurposed bridge rubble (2026)
+Big Carlos Bridge LE0136,Big Carlos Pass,Artificial Reef,25,26.380767,-81.962300,10ft relief concrete pile
+Big Carlos Bridge LE0139,Big Carlos Pass,Artificial Reef,25,26.380983,-81.962867,7ft relief concrete pile
+Belton Johnson Site 1,Sanibel Nearshore,Artificial Reef,30,26.424722,-82.195000,500 tons concrete culverts
+Belton Johnson Site 2,Sanibel Nearshore,Artificial Reef,32,26.423333,-82.196389,5ft relief concrete slabs
+Dean Hicks East Patch,Offshore Sanibel,Artificial Reef,,26.367417,-82.285350,500 tons precast concrete
+Dean Hicks West Patch,Offshore Sanibel,Artificial Reef,,26.367383,-82.291067,500 tons precast concrete
+Arc Reef Barge,Offshore Lee County,Artificial Reef,60,26.415000,-82.411389,100x40ft steel barge
+Deep Lagoon Preserve,Caloosahatchee,Landmark,,26.532222,-81.926944,Inshore reference point
+Cape Harbour Marina,SW Cape Coral,Marina,,26.543889,-82.007778,Fuel bait and tackle access
+Horton Park,Caloosahatchee,Ramp,,26.607222,-81.913333,Public riverfront ramp`;
+
+      const SPOT_TYPES = ['Artificial Reef', 'Marina', 'Ramp', 'Landmark'];
+
+      const TYPE_META = {
+        'Artificial Reef': {
+          shortLabel: 'Artificial Reef',
+          color: '#005F8C',
+          pinClass: 'pin-reef',
+          gpxSym: 'Fishing Area',
+          svg: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Z"/><circle cx="15" cy="11" r="1.2" fill="currentColor"/><path d="M22 12l-3-3v6l3-3Z" fill="currentColor"/></svg>'
+        },
+        'Marina': {
+          shortLabel: 'Marina',
+          color: '#C2410C',
+          pinClass: 'pin-marina',
+          gpxSym: 'Marina',
+          svg: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><path d="M12 7.2V21"/><path d="M6.5 11h11"/><path d="M5 13a7 7 0 0 0 14 0"/></svg>'
+        },
+        'Ramp': {
+          shortLabel: 'Ramp',
+          color: '#15803D',
+          pinClass: 'pin-ramp',
+          gpxSym: 'Boat Ramp',
+          svg: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17h18"/><path d="M4 17l5-8h7l-2 4"/><path d="M12 13h6l-1.5 4"/></svg>'
+        },
+        'Landmark': {
+          shortLabel: 'Landmark',
+          color: '#1E293B',
+          pinClass: 'pin-landmark',
+          gpxSym: 'Flag',
+          svg: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 5h12l-2.5 4L17 13H5"/></svg>'
+        }
+      };
+
+      const state = {
+        allSpots: [],
+        visibleSpots: [],
+        activeTypes: new Set(SPOT_TYPES),
+        searchQuery: '',
+        selectedSpotId: null,
+        markersById: new Map(),
+        useLeaflet: false
+      };
+
+      // DOM References
+      const mapEl = document.getElementById('map');
+      const sidebar = document.getElementById('sidebar');
+      const backdrop = document.getElementById('backdrop');
+      const openSidebarBtn = document.getElementById('openSidebarBtn');
+      const closeSidebarBtn = document.getElementById('closeSidebarBtn');
+      const searchInput = document.getElementById('searchInput');
+      const clearSearchBtn = document.getElementById('clearSearchBtn');
+      const resetFiltersBtn = document.getElementById('resetFiltersBtn');
+      const filterGrid = document.getElementById('filterGrid');
+      const visibleCountLabel = document.getElementById('visibleCountLabel');
+      const mobileCountBadge = document.getElementById('mobileCountBadge');
+      const fitBoundsBtn = document.getElementById('fitBoundsBtn');
+      const spotList = document.getElementById('spotList');
+      const exportGpxBtn = document.getElementById('exportGpxBtn');
+      const exportBtnText = document.getElementById('exportBtnText');
+      const mobileExportBtn = document.getElementById('mobileExportBtn');
+      const csvFileInput = document.getElementById('csvFileInput');
+      const toastEl = document.getElementById('toast');
+      const layerBar = document.querySelector('.layer-bar');
+
+      // Leaflet objects (initialized asynchronously when Leaflet CDN loads)
+      let map = null;
+      let markerLayer = null;
+      let baseLayers = null;
+      let currentLayerKey = 'chart';
+
+      function initLeafletIfAvailable() {
+        if (state.useLeaflet || typeof window.L === 'undefined') return false;
+
+        mapEl.innerHTML = '';
+        map = L.map('map', {
+          center: [26.47, -82.14],
+          zoom: 10,
+          zoomControl: true,
+          preferCanvas: false
+        });
+
+        L.control.scale({ imperial: true, metric: false, position: 'bottomleft' }).addTo(map);
+
+        baseLayers = {
+          chart: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles &copy; Esri',
+            maxZoom: 19
+          }),
+          ocean: L.layerGroup([
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}', {
+              attribution: 'Tiles &copy; Esri Ocean',
+              maxZoom: 16
+            }),
+            L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', {
+              attribution: '&copy; OpenSeaMap',
+              maxZoom: 18
+            })
+          ]),
+          sat: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles &copy; Esri Imagery',
+            maxZoom: 19
+          })
+        };
+
+        currentLayerKey = 'chart';
+        baseLayers.chart.addTo(map);
+        markerLayer = L.layerGroup().addTo(map);
+        state.useLeaflet = true;
+        if (layerBar) layerBar.style.display = 'flex';
+
+        renderMarkers();
+        fitToVisibleSpots();
+        return true;
+      }
+
+      document.querySelectorAll('.layer-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          if (!state.useLeaflet || !map || !baseLayers) {
+            showToast('Map tiles require an internet connection — using offline waypoint plot');
+            return;
+          }
+          const target = btn.getAttribute('data-layer');
+          if (!target || target === currentLayerKey) return;
+          map.removeLayer(baseLayers[currentLayerKey]);
+          baseLayers[target].addTo(map);
+          currentLayerKey = target;
+          document.querySelectorAll('.layer-btn').forEach(function (b) {
+            b.classList.toggle('active', b === btn);
+          });
+        });
+      });
+
+      function loadLeafletAsync() {
+        if (typeof window.L !== 'undefined') {
+          initLeafletIfAvailable();
+          return;
+        }
+        const s = document.createElement('script');
+        s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        s.integrity = 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';
+        s.crossOrigin = '';
+        s.async = true;
+        s.onload = function () {
+          initLeafletIfAvailable();
+        };
+        s.onerror = function () {
+          // Stay on offline waypoint plot silently
+        };
+        document.body.appendChild(s);
+      }
+
+      // --- Helpers ---
+      function escapeHtml(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function escapeXml(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&apos;');
+      }
+
+      function toDMS(deg, isLat) {
+        const dir = isLat ? (deg >= 0 ? 'N' : 'S') : (deg >= 0 ? 'E' : 'W');
+        const abs = Math.abs(deg);
+        let d = Math.floor(abs);
+        const minFloat = (abs - d) * 60;
+        let m = Math.floor(minFloat);
+        let s = (minFloat - m) * 60;
+
+        // Handle rounding rollover (e.g. 59.99" -> 60.0" -> next minute)
+        s = Math.round(s * 10) / 10;
+        if (s >= 60) {
+          s = 0;
+          m += 1;
+        }
+        if (m >= 60) {
+          m = 0;
+          d += 1;
+        }
+        return d + '° ' + String(m).padStart(2, '0') + "' " + s.toFixed(1).padStart(4, '0') + '" ' + dir;
+      }
+
+      function formatDecimal(lat, lon) {
+        return lat.toFixed(6) + ', ' + lon.toFixed(6);
+      }
+
+      function formatDMSPair(lat, lon) {
+        return toDMS(lat, true) + ', ' + toDMS(lon, false);
+      }
+
+      // Robust RFC 4180 CSV parser handling BOM, CRLF, and quoted commas
+      function parseCsv(text) {
+        const cleaned = text.replace(/^\uFEFF/, '');
+        const rows = [];
+        let row = [];
+        let field = '';
+        let inQuotes = false;
+
+        for (let i = 0; i < cleaned.length; i++) {
+          const c = cleaned[i];
+          const next = cleaned[i + 1];
+
+          if (inQuotes) {
+            if (c === '"' && next === '"') {
+              field += '"';
+              i++;
+            } else if (c === '"') {
+              inQuotes = false;
+            } else {
+              field += c;
+            }
+          } else {
+            if (c === '"') {
+              inQuotes = true;
+            } else if (c === ',') {
+              row.push(field.trim());
+              field = '';
+            } else if (c === '\r' && next === '\n') {
+              row.push(field.trim());
+              if (row.some(function (cell) { return cell !== ''; })) rows.push(row);
+              row = [];
+              field = '';
+              i++;
+            } else if (c === '\n' || c === '\r') {
+              row.push(field.trim());
+              if (row.some(function (cell) { return cell !== ''; })) rows.push(row);
+              row = [];
+              field = '';
+            } else {
+              field += c;
+            }
+          }
+        }
+        row.push(field.trim());
+        if (row.some(function (cell) { return cell !== ''; })) rows.push(row);
+
+        if (rows.length < 2) return [];
+        const headers = rows[0].map(function (h) { return h.toLowerCase().trim(); });
+
+        return rows.slice(1).map(function (cols, idx) {
+          const rec = {};
+          headers.forEach(function (h, i) {
+            rec[h] = cols[i] != null ? cols[i] : '';
+          });
+          const lat = parseFloat(rec.lat);
+          const lon = parseFloat(rec.lon);
+          if (Number.isNaN(lat) || Number.isNaN(lon)) return null;
+
+          const depthRaw = rec.depth_ft !== undefined ? rec.depth_ft : (rec.depth || '');
+          const depthNum = depthRaw !== '' ? parseFloat(depthRaw) : null;
+
+          return {
+            id: idx + 1,
+            name: rec.name || ('Spot ' + (idx + 1)),
+            area: rec.area || 'Unknown Area',
+            type: rec.type || 'Landmark',
+            depthFt: (depthNum !== null && !Number.isNaN(depthNum)) ? depthNum : null,
+            lat: lat,
+            lon: lon,
+            notes: rec.notes || ''
+          };
+        }).filter(Boolean);
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          toastEl.classList.remove('show');
+        }, 2800);
+      }
+
+      function copyText(text, label) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            showToast('Copied ' + label);
+          }).catch(function () {
+            fallbackCopy(text, label);
+          });
+        } else {
+          fallbackCopy(text, label);
+        }
+      }
+
+      function fallbackCopy(text, label) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Copied ' + label);
+        } catch (err) {
+          showToast('Copy failed — select coordinates manually');
+        }
+        document.body.removeChild(ta);
+      }
+
+      // --- Popup & Marker Builders ---
+      function buildMarkerIcon(type, isActive) {
+        const meta = TYPE_META[type] || TYPE_META['Landmark'];
+        return L.divIcon({
+          className: 'fishing-marker',
+          html: '<div class="pin-wrap ' + meta.pinClass + (isActive ? ' active-pin' : '') + '">' + meta.svg + '</div>',
+          iconSize: [36, 36],
+          iconAnchor: [18, 18],
+          popupAnchor: [0, -18]
+        });
+      }
+
+      function buildPopupHtml(spot) {
+        const dec = formatDecimal(spot.lat, spot.lon);
+        const dms = formatDMSPair(spot.lat, spot.lon);
+        const depthText = spot.depthFt !== null ? (spot.depthFt + ' ft') : 'Not listed';
+
+        return (
+          '<div class="popup-card">' +
+            '<div class="popup-header">' +
+              '<span class="type-tag" data-type="' + escapeHtml(spot.type) + '">' + escapeHtml(spot.type) + '</span>' +
+              '<h2 class="popup-title">' + escapeHtml(spot.name) + '</h2>' +
+              '<div class="popup-area">' + escapeHtml(spot.area) + '</div>' +
+            '</div>' +
+            '<div class="popup-grid">' +
+              '<div class="popup-row">' +
+                '<span class="popup-label">Depth</span>' +
+                '<span class="popup-val">' + escapeHtml(depthText) + '</span>' +
+              '</div>' +
+              '<div class="popup-coord-block">' +
+                '<div class="coord-line">' +
+                  '<div>' +
+                    '<div class="popup-label">Decimal</div>' +
+                    '<div class="coord-text">' + escapeHtml(dec) + '</div>' +
+                  '</div>' +
+                  '<button class="copy-mini" type="button" data-copy="' + escapeHtml(dec) + '" data-label="decimal coordinates">Copy</button>' +
+                '</div>' +
+                '<div class="coord-line" style="border-top:1px solid #CBD5E1;padding-top:5px;">' +
+                  '<div>' +
+                    '<div class="popup-label">DMS</div>' +
+                    '<div class="coord-text">' + escapeHtml(dms) + '</div>' +
+                  '</div>' +
+                  '<button class="copy-mini" type="button" data-copy="' + escapeHtml(dms) + '" data-label="DMS coordinates">Copy</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+            (spot.notes ? '<p class="popup-notes">' + escapeHtml(spot.notes) + '</p>' : '') +
+          '</div>'
+        );
+      }
+
+      // --- Render Filter Chips ---
+      function renderFilterChips() {
+        const counts = {};
+        SPOT_TYPES.forEach(function (t) { counts[t] = 0; });
+        state.allSpots.forEach(function (s) {
+          if (counts[s.type] === undefined) counts[s.type] = 0;
+          counts[s.type]++;
+        });
+
+        // Include any unexpected types from a user-loaded CSV
+        const typesToShow = Array.from(new Set(SPOT_TYPES.concat(Object.keys(counts))));
+
+        filterGrid.innerHTML = '';
+        typesToShow.forEach(function (type) {
+          const meta = TYPE_META[type] || TYPE_META['Landmark'];
+          const isActive = state.activeTypes.has(type);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'filter-chip' + (isActive ? ' active' : '');
+          btn.setAttribute('data-type', type);
+          btn.setAttribute('aria-pressed', String(isActive));
+          btn.innerHTML =
+            '<span class="filter-chip-left">' +
+              '<span class="chip-dot" style="background:' + meta.color + ';"></span>' +
+              '<span class="chip-name">' + escapeHtml(type) + '</span>' +
+            '</span>' +
+            '<span class="chip-count">' + (counts[type] || 0) + '</span>';
+
+          btn.addEventListener('click', function () {
+            if (state.activeTypes.has(type)) {
+              state.activeTypes.delete(type);
+            } else {
+              state.activeTypes.add(type);
+            }
+            applyFilters();
+          });
+
+          filterGrid.appendChild(btn);
+        });
+      }
+
+      // --- Filtering & Rendering ---
+      function applyFilters() {
+        const q = state.searchQuery.trim().toLowerCase();
+
+        state.visibleSpots = state.allSpots.filter(function (spot) {
+          if (!state.activeTypes.has(spot.type)) return false;
+          if (!q) return true;
+          const haystack = [
+            spot.name,
+            spot.area,
+            spot.type,
+            spot.notes,
+            spot.depthFt !== null ? (spot.depthFt + ' ft ' + spot.depthFt + 'ft') : ''
+          ].join(' ').toLowerCase();
+          return haystack.indexOf(q) !== -1;
+        });
+
+        renderFilterChips();
+        renderMarkers();
+        renderSpotList();
+        updateMetaAndExport();
+      }
+
+      function renderOfflinePlot() {
+        let chart = mapEl.querySelector('.offline-chart');
+        if (!chart) {
+          mapEl.innerHTML =
+            '<div class="offline-chart">' +
+              '<div class="offline-banner">' +
+                '<span class="offline-badge">Offline Plot</span>' +
+                '<span>Relative lat/lon chart (Leaflet map loads when online)</span>' +
+              '</div>' +
+              '<div class="offline-compass" aria-hidden="true">' +
+                '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 2l4 10-4-2-4 2 4-10z"/><path d="M12 22v-6"/></svg>' +
+                '<span>N</span>' +
+              '</div>' +
+              '<div class="offline-pins-layer"></div>' +
+              '<div class="offline-popup-panel" id="offlinePopupPanel" role="dialog" aria-label="Selected waypoint details"></div>' +
+            '</div>';
+          chart = mapEl.querySelector('.offline-chart');
+        }
+
+        const pinsLayer = chart.querySelector('.offline-pins-layer');
+        const popupPanel = chart.querySelector('#offlinePopupPanel');
+        pinsLayer.innerHTML = '';
+
+        const spots = state.visibleSpots;
+        if (spots.length === 0) {
+          popupPanel.classList.remove('open');
+          return;
+        }
+
+        // Geographic bounds centered on Cape Coral / Sanibel with padding
+        const lats = spots.map(function (s) { return s.lat; });
+        const lons = spots.map(function (s) { return s.lon; });
+        const minLat = Math.min.apply(null, lats);
+        const maxLat = Math.max.apply(null, lats);
+        const minLon = Math.min.apply(null, lons);
+        const maxLon = Math.max.apply(null, lons);
+
+        const latSpan = Math.max(maxLat - minLat, 0.04);
+        const lonSpan = Math.max(maxLon - minLon, 0.05);
+
+        const loLat = minLat - latSpan * 0.30;
+        const hiLat = maxLat + latSpan * 0.24;
+        const loLon = minLon - lonSpan * 0.14;
+        const hiLon = maxLon + lonSpan * 0.16;
+
+        spots.forEach(function (spot) {
+          const meta = TYPE_META[spot.type] || TYPE_META['Landmark'];
+          const xPct = ((spot.lon - loLon) / (hiLon - loLon)) * 100;
+          const yPct = ((hiLat - spot.lat) / (hiLat - loLat)) * 100;
+          const isSelected = spot.id === state.selectedSpotId;
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'offline-pin-btn';
+          btn.style.left = xPct.toFixed(2) + '%';
+          btn.style.top = yPct.toFixed(2) + '%';
+          btn.setAttribute('aria-label', spot.name);
+          btn.innerHTML =
+            '<div class="pin-wrap ' + meta.pinClass + (isSelected ? ' active-pin' : '') + '">' + meta.svg + '</div>' +
+            (isSelected || spots.length <= 5 ? '<span class="offline-pin-label">' + escapeHtml(spot.name) + '</span>' : '');
+
+          btn.addEventListener('click', function () {
+            state.selectedSpotId = spot.id;
+            updateSelectedCardUI();
+            renderOfflinePlot();
+            openOfflinePopup(spot);
+          });
+
+          pinsLayer.appendChild(btn);
+        });
+
+        const selectedSpot = spots.find(function (s) { return s.id === state.selectedSpotId; });
+        if (selectedSpot) {
+          openOfflinePopup(selectedSpot);
+        } else {
+          popupPanel.classList.remove('open');
+        }
+      }
+
+      function openOfflinePopup(spot) {
+        const popupPanel = mapEl.querySelector('#offlinePopupPanel');
+        if (!popupPanel) return;
+        popupPanel.innerHTML =
+          '<button type="button" class="offline-popup-close" aria-label="Close popup">&times;</button>' +
+          buildPopupHtml(spot);
+        popupPanel.classList.add('open');
+
+        popupPanel.querySelector('.offline-popup-close').addEventListener('click', function () {
+          popupPanel.classList.remove('open');
+          state.selectedSpotId = null;
+          updateSelectedCardUI();
+        });
+
+        popupPanel.querySelectorAll('.copy-mini').forEach(function (btn) {
+          btn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            copyText(btn.getAttribute('data-copy'), btn.getAttribute('data-label'));
+          });
+        });
+      }
+
+      function renderMarkers() {
+        if (!state.useLeaflet || !markerLayer) {
+          renderOfflinePlot();
+          return;
+        }
+        markerLayer.clearLayers();
+        state.markersById.clear();
+
+        state.visibleSpots.forEach(function (spot) {
+          const isSelected = spot.id === state.selectedSpotId;
+          const marker = L.marker([spot.lat, spot.lon], {
+            icon: buildMarkerIcon(spot.type, isSelected),
+            title: spot.name,
+            riseOnHover: true
+          });
+
+          marker.bindPopup(buildPopupHtml(spot), {
+            maxWidth: 320,
+            autoPanPadding: [24, 24]
+          });
+
+          marker.on('click', function () {
+            state.selectedSpotId = spot.id;
+            updateSelectedCardUI();
+          });
+
+          marker.on('popupopen', function (e) {
+            const container = e.popup.getElement();
+            if (!container) return;
+            container.querySelectorAll('.copy-mini').forEach(function (btn) {
+              btn.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                copyText(btn.getAttribute('data-copy'), btn.getAttribute('data-label'));
+              });
+            });
+          });
+
+          marker.addTo(markerLayer);
+          state.markersById.set(spot.id, marker);
+        });
+      }
+
+      function renderSpotList() {
+        spotList.innerHTML = '';
+
+        if (state.visibleSpots.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-state';
+          empty.textContent = 'No fishing spots match your current filters or search.';
+          spotList.appendChild(empty);
+          return;
+        }
+
+        state.visibleSpots.forEach(function (spot) {
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'spot-card' + (spot.id === state.selectedSpotId ? ' selected' : '');
+          card.setAttribute('data-spot-id', String(spot.id));
+          card.setAttribute('role', 'listitem');
+
+          const depthBadge = spot.depthFt !== null
+            ? '<span class="depth-pill">' + spot.depthFt + ' ft</span>'
+            : '';
+
+          card.innerHTML =
+            '<div class="spot-card-top">' +
+              '<span class="spot-card-name">' + escapeHtml(spot.name) + '</span>' +
+              depthBadge +
+            '</div>' +
+            '<div class="spot-card-sub">' +
+              '<span class="type-tag" data-type="' + escapeHtml(spot.type) + '">' + escapeHtml(spot.type) + '</span>' +
+              '<span>' + escapeHtml(spot.area) + '</span>' +
+            '</div>' +
+            '<div class="spot-card-coords">' + escapeHtml(formatDecimal(spot.lat, spot.lon)) + '</div>';
+
+          card.addEventListener('click', function () {
+            focusSpot(spot);
+            closeMobileSidebar();
+          });
+
+          spotList.appendChild(card);
+        });
+      }
+
+      function updateSelectedCardUI() {
+        spotList.querySelectorAll('.spot-card').forEach(function (card) {
+          const id = Number(card.getAttribute('data-spot-id'));
+          card.classList.toggle('selected', id === state.selectedSpotId);
+        });
+      }
+
+      function focusSpot(spot) {
+        state.selectedSpotId = spot.id;
+        updateSelectedCardUI();
+        if (!state.useLeaflet || !map) {
+          renderOfflinePlot();
+          openOfflinePopup(spot);
+          return;
+        }
+        const marker = state.markersById.get(spot.id);
+        if (marker) {
+          const targetZoom = Math.max(map.getZoom(), 13);
+          map.setView([spot.lat, spot.lon], targetZoom, { animate: true });
+          setTimeout(function () {
+            marker.openPopup();
+          }, 180);
+        }
+      }
+
+      function fitToVisibleSpots() {
+        if (!state.useLeaflet || !map) {
+          renderOfflinePlot();
+          return;
+        }
+        if (state.visibleSpots.length === 0) {
+          map.setView([26.47, -82.14], 10);
+          return;
+        }
+        if (state.visibleSpots.length === 1) {
+          const s = state.visibleSpots[0];
+          map.setView([s.lat, s.lon], 14, { animate: true });
+          return;
+        }
+        const bounds = L.latLngBounds(state.visibleSpots.map(function (s) { return [s.lat, s.lon]; }));
+        map.fitBounds(bounds, { padding: [46, 46], maxZoom: 14 });
+      }
+
+      function updateMetaAndExport() {
+        const vis = state.visibleSpots.length;
+        const tot = state.allSpots.length;
+        visibleCountLabel.textContent = 'Showing ' + vis + ' of ' + tot + ' spots';
+        mobileCountBadge.textContent = String(vis);
+
+        const none = vis === 0;
+        exportGpxBtn.disabled = none;
+        mobileExportBtn.disabled = none;
+        exportBtnText.textContent = none
+          ? 'No Waypoints to Export'
+          : 'Export to GPX (' + vis + ')';
+      }
+
+      // --- GPX 1.1 Export (Lowrance HDS-9 Compatible) ---
+      function generateGpx(spots) {
+        const nowIso = new Date().toISOString();
+        const lines = [
+          '<?xml version="1.0" encoding="UTF-8"?>',
+          '<gpx version="1.1" creator="Cape Coral Sanibel Fishing Spot Map" xmlns="http://www.topografix.com/GPX/1/1" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">',
+          '  <metadata>',
+          '    <name>Cape Coral / Sanibel Fishing Spots</name>',
+          '    <desc>Exported waypoints for Lowrance HDS-9 chartplotter</desc>',
+          '    <time>' + escapeXml(nowIso) + '</time>',
+          '  </metadata>'
+        ];
+
+        spots.forEach(function (spot) {
+          const meta = TYPE_META[spot.type] || TYPE_META['Landmark'];
+          const detailParts = [
+            'Area: ' + spot.area,
+            'Type: ' + spot.type
+          ];
+          if (spot.depthFt !== null) {
+            detailParts.push('Depth: ' + spot.depthFt + ' ft');
+          }
+          if (spot.notes) {
+            detailParts.push(spot.notes);
+          }
+          const desc = detailParts.join(' | ');
+
+          lines.push('  <wpt lat="' + spot.lat.toFixed(6) + '" lon="' + spot.lon.toFixed(6) + '">');
+          lines.push('    <name>' + escapeXml(spot.name) + '</name>');
+          lines.push('    <cmt>' + escapeXml(desc) + '</cmt>');
+          lines.push('    <desc>' + escapeXml(desc) + '</desc>');
+          lines.push('    <sym>' + escapeXml(meta.gpxSym) + '</sym>');
+          lines.push('    <type>' + escapeXml(spot.type) + '</type>');
+          lines.push('  </wpt>');
+        });
+
+        lines.push('</gpx>');
+        return lines.join('\n');
+      }
+
+      function exportVisibleToGpx() {
+        if (state.visibleSpots.length === 0) return;
+
+        const gpxXml = generateGpx(state.visibleSpots);
+        const blob = new Blob([gpxXml], { type: 'application/gpx+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+
+        const isFiltered = state.visibleSpots.length < state.allSpots.length;
+        const filename = isFiltered
+          ? 'cape_coral_sanibel_filtered_spots.gpx'
+          : 'cape_coral_sanibel_spots.gpx';
+
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+
+        showToast('Exported ' + state.visibleSpots.length + ' waypoint' + (state.visibleSpots.length === 1 ? '' : 's') + ' to ' + filename);
+      }
+
+      // --- Mobile Sidebar Controls ---
+      function openMobileSidebar() {
+        sidebar.classList.add('open');
+        backdrop.classList.add('open');
+      }
+
+      function closeMobileSidebar() {
+        sidebar.classList.remove('open');
+        backdrop.classList.remove('open');
+      }
+
+      openSidebarBtn.addEventListener('click', openMobileSidebar);
+      closeSidebarBtn.addEventListener('click', closeMobileSidebar);
+      backdrop.addEventListener('click', closeMobileSidebar);
+
+      // --- Event Listeners ---
+      searchInput.addEventListener('input', function () {
+        state.searchQuery = searchInput.value;
+        clearSearchBtn.classList.toggle('visible', state.searchQuery.length > 0);
+        applyFilters();
+      });
+
+      clearSearchBtn.addEventListener('click', function () {
+        searchInput.value = '';
+        state.searchQuery = '';
+        clearSearchBtn.classList.remove('visible');
+        searchInput.focus();
+        applyFilters();
+      });
+
+      resetFiltersBtn.addEventListener('click', function () {
+        searchInput.value = '';
+        state.searchQuery = '';
+        clearSearchBtn.classList.remove('visible');
+        state.activeTypes = new Set(SPOT_TYPES.concat(state.allSpots.map(function (s) { return s.type; })));
+        applyFilters();
+        fitToVisibleSpots();
+      });
+
+      fitBoundsBtn.addEventListener('click', function () {
+        fitToVisibleSpots();
+        closeMobileSidebar();
+      });
+
+      exportGpxBtn.addEventListener('click', exportVisibleToGpx);
+      mobileExportBtn.addEventListener('click', exportVisibleToGpx);
+
+      csvFileInput.addEventListener('change', function (e) {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = function (ev) {
+          const parsed = parseCsv(String(ev.target.result || ''));
+          if (parsed.length === 0) {
+            showToast('No valid rows with lat/lon found in CSV');
+            return;
+          }
+          loadSpots(parsed, 'Loaded ' + parsed.length + ' spots from ' + file.name);
+        };
+        reader.readAsText(file);
+        csvFileInput.value = '';
+      });
+
+      function loadSpots(spots, toastMessage) {
+        state.allSpots = spots;
+        state.activeTypes = new Set(SPOT_TYPES.concat(spots.map(function (s) { return s.type; })));
+        state.selectedSpotId = null;
+        applyFilters();
+        fitToVisibleSpots();
+        if (toastMessage) showToast(toastMessage);
+      }
+
+      // --- Initial Data Load ---
+      // Try fetching spots.csv when served over HTTP(S), otherwise use embedded exact CSV.
+      function initData() {
+        const isHttp = window.location.protocol === 'http:' || window.location.protocol === 'https:';
+        if (isHttp) {
+          fetch('./spots.csv', { cache: 'no-store' })
+            .then(function (resp) {
+              if (!resp.ok) throw new Error('HTTP ' + resp.status);
+              return resp.text();
+            })
+            .then(function (csvText) {
+              const parsed = parseCsv(csvText);
+              if (parsed.length > 0) {
+                loadSpots(parsed);
+              } else {
+                loadSpots(parseCsv(FALLBACK_CSV));
+              }
+            })
+            .catch(function () {
+              loadSpots(parseCsv(FALLBACK_CSV));
+            });
+        } else {
+          loadSpots(parseCsv(FALLBACK_CSV));
+        }
+      }
+
+      initData();
+      loadLeafletAsync();
+    })();
+  </script>
+</body>
+</html>
